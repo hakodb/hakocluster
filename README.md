@@ -19,6 +19,29 @@ and N = 1 works as a degenerate single-node cluster.
 hakocluster = "0.5"
 ```
 
+## Operations and health
+
+`instance_count()` reports the member count and `writer_index()` identifies
+the current writer. `read_counts()` exposes reads served per member, useful
+for checking fan-out distribution. `peer_count()` reports live socket
+peerings: check it after open instead of assuming that a successful open
+means the mesh is fully connected.
+
+The lag guard is **explicit-call-only**. Call `refresh_health()` periodically
+from the deployer's own tick; without a caller it never ejects a lagging
+replica. The returned rows contain `index`, `lag_versions`, and `healthy`.
+The writer is always healthy. Replicas past `max_replica_lag_versions` are
+ejected from fan-out and re-admitted at half that lag (hysteresis). When the
+cluster is hosted through hakobackend, its server drives this tick for its
+cluster databases and also refreshes health on demand.
+
+`promote(index)` changes the writer and returns the new epoch. Serialize
+concurrent promote calls at the caller: writer and epoch updates are separate
+atomics in the library. The epoch only orders promotions inside this process;
+it is not persisted or transmitted and **is not a fencing token**. The actual
+fence is the read-only state applied to non-writers. Promote is
+operator-driven, never automatic.
+
 ## Multidatabase: named clusters in one process
 
 `Databases` holds N named clusters behind exact-name lookup — no
