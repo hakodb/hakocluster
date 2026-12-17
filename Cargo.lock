@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "hakocluster"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "cbindgen",
  "hakodb",
@@ -551,9 +551,9 @@ dependencies = [
 
 [[package]]
 name = "hakodb"
-version = "0.26.0"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6823704c901e42910ac1a7427c56afe937791a588ed0e31d5f9e49543eb6298"
+checksum = "7ec7a8ba5057e70c6a4597d634a2906202a44a81803b3bf87f22d64430e913be"
 dependencies = [
  "bincode",
  "chacha20poly1305",
