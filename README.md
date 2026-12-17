@@ -14,9 +14,9 @@ other engines are reached through their own drivers, never as members.
 Non-unix builds stay green: peering compiles out, so N > 1 fails closed
 and N = 1 works as a degenerate single-node cluster.
 
-```toml
-[dependencies]
-hakocluster = "0.5"
+```sh
+# adds the current compatible published release
+cargo add hakocluster
 ```
 
 ## Operations and health
