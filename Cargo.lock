@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "hakocluster"
-version = "0.6.15"
+version = "0.7.0"
 dependencies = [
  "cbindgen",
  "hakodb",

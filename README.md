@@ -124,6 +124,58 @@ N > 1 needs a unix host (socket peering); elsewhere open refuses N > 1
 and N = 1 works as a single-node cluster. `stagger:"c"`
 (ManualRotation) additionally requires `"durability":"manual"`.
 
+### The query grammar (the server's contract)
+
+`hk_cluster_query` takes the **server's** query JSON, key for key — a
+query written for the server's HTTP API works here unchanged:
+
+```json
+{
+  "collection": "b",
+  "filters": [{"field": "g", "op": "eq", "value": "g1"}],
+  "or_groups": [[{"field": "v", "op": ">", "value": 1}]],
+  "not_groups": [[{"field": "v", "op": "eq", "value": 2}]],
+  "not_or_groups": [[{"field": "v", "op": "eq", "value": 3}]],
+  "elem_match": [{"field": "tags", "filters": [{"field": "", "op": "eq", "value": "x"}]}],
+  "fields": ["g"],
+  "order_by": [{"field": "g", "direction": "asc"}],
+  "limit": 20,
+  "offset": 0,
+  "start_after": "g1",
+  "end_before": "g9"
+}
+```
+
+| key | meaning |
+|---|---|
+| `collection` | the collection (required) |
+| `filters` | the filters — `{field, op, value}` |
+| `where` | the legacy single filter (the same shape) |
+| `or_groups` / `not_groups` / `not_or_groups` | the filter groups |
+| `elem_match` | the elemMatch clauses |
+| `fields` | the projection |
+| `order_by` | `[{field, direction}]` (`asc`/`desc`, default `asc`) |
+| `limit` / `offset` | the paging |
+| `start_at` / `start_after` / `end_at` / `end_before` | the cursor bounds |
+
+The operators are the server's set: `==`/`eq`, `!=`/`ne`, `>`, `<`, `>=`,
+`<=`, `array-contains`, `array-contains-any`, `in`, `match`,
+`match-prefix`, `contains`, `starts-with`, `not-in`, `array-all-eq`,
+`between`, `is-null`, `is-not-null`, `exists`, `like`, `ends-with`,
+`array-contains-all`, `array-all`.
+
+**A key the grammar does not implement is refused by name** — loud, never
+a silently wrong answer:
+
+```c
+hk_cluster_query(h, "{\"collection\":\"c\",\"select\":[\"v\"]}");  // -> null
+hk_cluster_last_error(h);  // -> "unsupported query key 'select'"
+```
+
+The camelCase aliases the server accepts (`orderBy`, `startAt`, …) work
+too, and the result is the server's shape:
+`[{"id":"…","doc":{…}},…]`.
+
 ## API guidance: query and write paths
 
 Consumers should not have to guess which execution or write entry point to use. The core exposes one canonical executor plus advisory-deprecated wrappers and several materialization lanes with different costs.
