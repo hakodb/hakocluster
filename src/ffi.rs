@@ -490,11 +490,14 @@ pub extern "C" fn hk_cluster_delete(
     })
 }
 
-/// Fan-out query. `query_json` shape:
-/// `{"collection":"b","where":{"field":"g","op":"eq","value":"g1"},"limit":20}`
-/// (`where` optional; only `eq` for now). Returns
-/// `[{"id":"..","doc":{..}},...]` (ids deduped by construction — one row
-/// per id from a single replica).
+/// Fan-out query. `query_json` is the **server's** query contract, key
+/// for key: `{"collection":"b","filters":[{"field":"g","op":"eq","value":"g1"}],
+/// "fields":["g"],"order_by":[{"field":"g","direction":"asc"}],"limit":20}`.
+/// The legacy single filter (`where`) and the legacy `limit` still work;
+/// `where` carries the full operator set now. A key the grammar does not
+/// implement is **refused by name** — loud, never a silently wrong
+/// answer. Returns `[{"id":"..","doc":{..}},...]` (ids deduped by
+/// construction — one row per id from a single replica).
 #[no_mangle]
 pub extern "C" fn hk_cluster_query(
     handle: *mut HK_Cluster,
@@ -546,30 +549,7 @@ pub extern "C" fn hk_cluster_query(
 }
 
 fn parse_query(js: &str) -> Result<Query, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(js).map_err(|e| e.to_string())?;
-    let col = v
-        .get("collection")
-        .and_then(|x| x.as_str())
-        .ok_or("query needs collection")?;
-    let mut q = Query::new(col);
-    if let Some(w) = v.get("where") {
-        let field = w
-            .get("field")
-            .and_then(|x| x.as_str())
-            .ok_or("where needs field")?;
-        let op = w.get("op").and_then(|x| x.as_str()).unwrap_or("eq");
-        let val = w.get("value").cloned().unwrap_or(serde_json::Value::Null);
-        let hv = Value::from_json(val)?;
-        match op {
-            "eq" => q = q.where_eq(field, hv),
-            _ => return Err(format!("unsupported op '{op}' (eq only for now)")),
-        }
-    }
-    if let Some(n) = v.get("limit").and_then(|x| x.as_u64()) {
-        q = q.limit(n as usize);
-    }
-    Ok(q)
+    crate::ffi_query::parse_query(js)
 }
 
 /// Manual failover. Returns the promotion epoch, -1 on error.

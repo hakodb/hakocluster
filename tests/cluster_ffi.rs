@@ -95,3 +95,88 @@ fn ffi_open_rejects_garbage() {
     assert!(hk_cluster_open(cs("not-json"), cs(&sock)).is_null());
     assert!(!hk_cluster_last_error().is_null());
 }
+
+/// The C ABI's query grammar is the server's contract (#62): the filters,
+/// the projection, the ordering, the paging and the cursor bounds all
+/// work, and an unimplemented key is refused **by name** instead of being
+/// silently ignored.
+#[test]
+fn ffi_query_serves_the_servers_contract() {
+    let dir = tmp("grammar");
+    let sock = tmp("grammar-sock");
+    let paths = format!(r#"["{}"]"#, dir.replace('\\', "\\\\"));
+    let h = hk_cluster_open(cs(&paths), cs(&sock));
+    assert!(!h.is_null());
+
+    for (id, doc) in [
+        ("k1", r#"{"v":1,"tag":"a"}"#),
+        ("k2", r#"{"v":5,"tag":"b"}"#),
+    ] {
+        let out = unsafe { take(hk_cluster_put(h, cs("c"), cs(id), cs(doc))) };
+        assert_eq!(out.as_deref(), Some(id));
+    }
+
+    // The server's filter operator set (the old grammar knew only `eq`).
+    let rows = unsafe {
+        take(hk_cluster_query(
+            h,
+            cs(r#"{"collection":"c","filters":[{"field":"v","op":">","value":1}]}"#),
+        ))
+    }
+    .expect("the query must return");
+    assert!(rows.contains("k2") && !rows.contains("k1"), "got: {rows}");
+
+    // The ordering (`order_by`: the server's `[{field,direction}]` shape).
+    let rows = unsafe {
+        take(hk_cluster_query(
+            h,
+            cs(r#"{"collection":"c","order_by":[{"field":"v","direction":"asc"}]}"#),
+        ))
+    }
+    .expect("the query must return");
+    let k1 = rows.find("k1").expect("k1 must be there");
+    let k2 = rows.find("k2").expect("k2 must be there");
+    assert!(k1 < k2, "the rows must come back ascending: {rows}");
+
+    // The projection (`fields`): the doc carries the selected field only.
+    let rows = unsafe {
+        take(hk_cluster_query(
+            h,
+            cs(r#"{"collection":"c","fields":["v"],"limit":1}"#),
+        ))
+    }
+    .expect("the query must return");
+    assert!(rows.contains(r#""v":"#), "got: {rows}");
+    assert!(!rows.contains("tag"), "the projection must cut the other fields: {rows}");
+
+    // The paging (`offset`) — honoured, not ignored.
+    let rows = unsafe {
+        take(hk_cluster_query(
+            h,
+            cs(r#"{"collection":"c","order_by":[{"field":"v","direction":"asc"}],"offset":1}"#),
+        ))
+    }
+    .expect("the query must return");
+    assert!(rows.contains("k2") && !rows.contains("k1"), "got: {rows}");
+
+    // The legacy single filter still works.
+    let rows = unsafe {
+        take(hk_cluster_query(
+            h,
+            cs(r#"{"collection":"c","where":{"field":"tag","op":"eq","value":"a"},"limit":10}"#),
+        ))
+    }
+    .expect("the query must return");
+    assert!(rows.contains("k1") && !rows.contains("k2"), "got: {rows}");
+
+    // An unimplemented key is refused by name — never silently ignored.
+    let out = unsafe { take(hk_cluster_query(h, cs(r#"{"collection":"c","select":["v"]}"#))) };
+    assert!(out.is_none(), "the unknown key must be refused");
+    let err = unsafe { std::ffi::CStr::from_ptr(hk_cluster_last_error()) };
+    assert!(
+        err.to_string_lossy().contains("unsupported query key 'select'"),
+        "got: {err:?}"
+    );
+
+    hk_cluster_close(h);
+}

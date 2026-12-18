@@ -17,6 +17,7 @@
 //! degenerate single-node cluster.
 
 pub mod ffi;
+mod ffi_query;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
