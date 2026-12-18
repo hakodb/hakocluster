@@ -5,6 +5,11 @@
 // Build (gcc, unix):
 //   gcc -O2 -Itarget/release ffi_smoke.c -Ltarget/release -lhakocluster -o ffi_smoke
 // Run next to the built lib (dir/socks are created under temp).
+ *
+ * The query section covers the C ABI's grammar - the server's contract
+ * (#62): the operator set, the ordering, the projection, the paging and
+ * the refusal of an unimplemented key - plus the legacy single-filter
+ * shape, which stays supported.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -56,6 +61,11 @@ int main(void) {
     assert(strcmp(id, "k1") == 0);
     hk_cluster_string_free(id);
 
+    id = hk_cluster_put(h, "c", "k2", "{\"v\":\"two\",\"n\":9}");
+    CHECK(id);
+    assert(strcmp(id, "k2") == 0);
+    hk_cluster_string_free(id);
+
     char *doc = hk_cluster_get(h, "c", "k1");
     CHECK(doc);
     assert(strstr(doc, "\"v\":\"one\"") != NULL);
@@ -63,11 +73,48 @@ int main(void) {
 
     assert(hk_cluster_get(h, "c", "nope") == NULL);
 
+    /* The server's contract (#62): the operator set (the grammar used to
+       know `eq` only), the ordering, the projection and the paging. */
     char *rows = hk_cluster_query(
+        h, "{\"collection\":\"c\",\"filters\":[{\"field\":\"n\",\"op\":\">\",\"value\":7}]}");
+    CHECK(rows);
+    assert(strstr(rows, "k2") != NULL);
+    assert(strstr(rows, "k1") == NULL);
+    hk_cluster_string_free(rows);
+
+    rows = hk_cluster_query(
+        h, "{\"collection\":\"c\",\"order_by\":[{\"field\":\"n\",\"direction\":\"asc\"}]}");
+    CHECK(rows);
+    {
+        const char *first = strstr(rows, "k1");
+        const char *second = strstr(rows, "k2");
+        assert(first != NULL && second != NULL);
+        assert(first < second); /* ascending: k1 (n=7) before k2 (n=9) */
+    }
+    hk_cluster_string_free(rows);
+
+    rows = hk_cluster_query(
+        h, "{\"collection\":\"c\",\"fields\":[\"n\"],\"offset\":1,"
+           "\"order_by\":[{\"field\":\"n\",\"direction\":\"asc\"}]}");
+    CHECK(rows);
+    assert(strstr(rows, "k2") != NULL);
+    assert(strstr(rows, "k1") == NULL);
+    assert(strstr(rows, "\"v\"") == NULL); /* the projection cuts the rest */
+    hk_cluster_string_free(rows);
+
+    /* The legacy single filter still works (backward compatibility). */
+    rows = hk_cluster_query(
         h, "{\"collection\":\"c\",\"where\":{\"field\":\"v\",\"op\":\"eq\",\"value\":\"one\"},\"limit\":10}");
     CHECK(rows);
     assert(strstr(rows, "k1") != NULL);
+    assert(strstr(rows, "k2") == NULL);
     hk_cluster_string_free(rows);
+
+    /* An unimplemented key is refused loudly - never silently ignored. */
+    rows = hk_cluster_query(h, "{\"collection\":\"c\",\"select\":[\"v\"]}");
+    assert(rows == NULL);
+    assert(hk_cluster_last_error() != NULL);
+    assert(strstr(hk_cluster_last_error(), "unsupported query key 'select'") != NULL);
 
     assert(hk_cluster_epoch(h) == 0);
     assert(hk_cluster_promote(h, 0) == 0);
